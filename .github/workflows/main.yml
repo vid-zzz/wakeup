@@ -93,3 +93,338 @@ jobs:
             " /|||\\ "
             "   |   "
           )
+
+          TREE_NEAR=(
+            "    ^    "
+            "   /|\\   "
+            "  /|||\\  "
+            " /|||||\\ "
+            "    |    "
+            "    |    "
+          )
+
+          TREE_LARGE=(
+            "      ^      "
+            "     /|\\     "
+            "    /|||\\    "
+            "   /|||||\\   "
+            "  /|||||||\\  "
+            " /|||||||||\\ "
+            "      ||      "
+            "      ||      "
+          )
+
+          ############################
+          # BUILDING SPRITES (FAR -> NEAR)
+          ############################
+          HOUSE_FAR=(
+            " /\\ "
+            " |#| "
+          )
+
+          HOUSE_SMALL=(
+            "  /\\  "
+            " /__\\ "
+            " |[]| "
+            " |__| "
+          )
+
+          HOUSE_NEAR=(
+            "    /\\    "
+            "   /  \\   "
+            "  /____\\  "
+            "  | [] |  "
+            "  |    |  "
+            "  |____|  "
+          )
+
+          BARN_NEAR=(
+            "    ______    "
+            "   /      \\   "
+            "  /________\\  "
+            "  |  ____  |  "
+            "  | |    | |  "
+            "  |_|____|_|  "
+          )
+
+          ############################
+          # SMALL OBJECT SPRITES
+          ############################
+          BUSH=(" .***. " "/*****\\" "  ***  ")
+          ROCK=("  __ " " /##\\" "/####\\")
+          FLOWER=(" * " " | " "-+-")
+          LAMP=("  _ " " ( )" "  | " "  | " " _|_")
+          FENCE=("+---+---+" "|   |   |" "+---+---+")
+          CLOUD=("  .--.   " ".(    ). " "(______) ")
+
+          ############################
+          # SCREEN BUFFER
+          ############################
+          declare -A SCREEN
+          for ((y=1; y<=HEIGHT; y++)); do
+            for ((x=1; x<=WIDTH; x++)); do
+              SCREEN[$y,$x]=" "
+            done
+          done
+
+          ############################
+          # RANDOM HELPER
+          ############################
+          pick_from() {
+            local -n choices=$1
+            REPLY=${choices[$((RANDOM % ${#choices[@]}))]}
+          }
+
+          ############################
+          # DRAW SPRITE AT TOP-LEFT
+          # Spaces are transparent; later objects can overlap earlier ones.
+          ############################
+          draw_object() {
+            local sy=$1
+            local sx=$2
+            shift 2
+            local sprite=("$@")
+            local yy xx py px row char
+
+            for ((yy=0; yy<${#sprite[@]}; yy++)); do
+              row="${sprite[$yy]}"
+              for ((xx=0; xx<${#row}; xx++)); do
+                char="${row:$xx:1}"
+                if [[ "$char" != " " ]]; then
+                  py=$((sy + yy))
+                  px=$((sx + xx))
+                  if (( py >= 1 && py <= HEIGHT && px >= 1 && px <= WIDTH )); then
+                    SCREEN[$py,$px]="$char"
+                  fi
+                fi
+              done
+            done
+          }
+
+          ############################
+          # DRAW SPRITE WITH ITS BASE ON GROUND ROW
+          ############################
+          draw_grounded() {
+            local ground_y=$1
+            local x=$2
+            shift 2
+            local sprite=("$@")
+            local top_y=$((ground_y - ${#sprite[@]} + 1))
+            draw_object "$top_y" "$x" "${sprite[@]}"
+          }
+
+          ############################
+          # HORIZON AND ROAD SETTINGS
+          ############################
+          HORIZON_Y=$((HEIGHT / 3))
+          ROAD_TOP=6
+          ROAD_BOTTOM=40
+
+          road_width_at() {
+            local row=$1
+            local depth=0
+            if (( row > HORIZON_Y )); then
+              depth=$(( (row - HORIZON_Y) * 100 / (HEIGHT - HORIZON_Y) ))
+            fi
+            ROAD_WIDTH=$(( ROAD_TOP + (ROAD_BOTTOM - ROAD_TOP) * depth / 100 ))
+            ROAD_LEFT=$(( (WIDTH - ROAD_WIDTH) / 2 ))
+            ROAD_RIGHT=$(( ROAD_LEFT + ROAD_WIDTH ))
+            ROAD_CENTER=$(( (ROAD_LEFT + ROAD_RIGHT) / 2 ))
+          }
+
+          ############################
+          # BACKGROUND, SKY AND ROAD
+          ############################
+          for ((y=1; y<=HEIGHT; y++)); do
+            road_width_at "$y"
+
+            for ((x=1; x<=WIDTH; x++)); do
+              CHAR=" "
+
+              if (( y == HORIZON_Y )); then
+                CHAR="─"
+              elif (( y > HORIZON_Y && x >= ROAD_LEFT && x <= ROAD_RIGHT )); then
+                if (( x == ROAD_CENTER && y % 2 == 0 )); then
+                  CHAR="│"
+                else
+                  CHAR="░"
+                fi
+              elif (( y < HORIZON_Y )); then
+                # Sparse seasonal sky particles; most sky cells remain empty.
+                R=$((RANDOM % 100))
+                if (( R < 3 )); then
+                  pick_from SKY_PARTICLES
+                  CHAR="$REPLY"
+                elif (( R < 12 )); then
+                  pick_from SKY_SMALL
+                  CHAR="$REPLY"
+                fi
+              fi
+
+              SCREEN[$y,$x]="$CHAR"
+            done
+          done
+
+          ############################
+          # DISTANT CLOUDS
+          ############################
+          for ((i=0; i<3; i++)); do
+            CY=$((1 + RANDOM % (HORIZON_Y > 3 ? HORIZON_Y - 2 : 1)))
+            CX=$((3 + RANDOM % (WIDTH - 15)))
+            draw_object "$CY" "$CX" "${CLOUD[@]}"
+          done
+
+          ############################
+          # PERSPECTIVE TREES
+          # DEPTH 0 = horizon; DEPTH 100 = camera.
+          # Tree size, distance from road and density scale with depth.
+          ############################
+          for ((TY=HORIZON_Y+1; TY<=HEIGHT; TY++)); do
+            DEPTH=$(( (TY - HORIZON_Y) * 100 / (HEIGHT - HORIZON_Y) ))
+            road_width_at "$TY"
+
+            # More objects appear toward the camera.
+            TREE_CHANCE=$((TREE_DENSITY + DEPTH / 20))
+            if (( RANDOM % 12 < TREE_CHANCE )); then
+              if (( DEPTH < 15 )); then
+                TREE=("${TREE_FAR[@]}")
+              elif (( DEPTH < 35 )); then
+                TREE=("${TREE_SMALL[@]}")
+              elif (( DEPTH < 60 )); then
+                TREE=("${TREE_MID[@]}")
+              elif (( DEPTH < 82 )); then
+                TREE=("${TREE_NEAR[@]}")
+              else
+                TREE=("${TREE_LARGE[@]}")
+              fi
+
+              TREE_WIDTH=${#TREE[0]}
+              # Side gap grows with depth so large trees stay outside the road.
+              GAP=$((2 + DEPTH * 5 / 100))
+
+              if (( RANDOM % 2 == 0 )); then
+                TX=$((ROAD_LEFT - TREE_WIDTH - GAP))
+              else
+                TX=$((ROAD_RIGHT + GAP))
+              fi
+
+              # Slight horizontal variation, while preserving the roadside.
+              TX=$((TX + RANDOM % 3 - 1))
+              draw_grounded "$TY" "$TX" "${TREE[@]}"
+            fi
+          done
+
+          ############################
+          # RANDOM HOUSES AND BARNS WITH PERSPECTIVE
+          ############################
+          BUILDING_COUNT=5
+          for ((i=0; i<BUILDING_COUNT; i++)); do
+            BY=$((HORIZON_Y + 2 + RANDOM % (HEIGHT - HORIZON_Y - 2)))
+            DEPTH=$(( (BY - HORIZON_Y) * 100 / (HEIGHT - HORIZON_Y) ))
+            road_width_at "$BY"
+
+            if (( DEPTH < 25 )); then
+              BUILDING=("${HOUSE_FAR[@]}")
+            elif (( DEPTH < 65 )); then
+              BUILDING=("${HOUSE_SMALL[@]}")
+            elif (( RANDOM % 4 == 0 )); then
+              BUILDING=("${BARN_NEAR[@]}")
+            else
+              BUILDING=("${HOUSE_NEAR[@]}")
+            fi
+
+            BUILDING_WIDTH=${#BUILDING[0]}
+            GAP=$((5 + DEPTH * 7 / 100))
+
+            if (( RANDOM % 2 == 0 )); then
+              BX=$((ROAD_LEFT - BUILDING_WIDTH - GAP))
+            else
+              BX=$((ROAD_RIGHT + GAP))
+            fi
+
+            draw_grounded "$BY" "$BX" "${BUILDING[@]}"
+          done
+
+          ############################
+          # BUSHES, ROCKS AND FLOWERS
+          # Their frequency and size/detail increase near the camera.
+          ############################
+          for ((i=0; i<28; i++)); do
+            OY=$((HORIZON_Y + 2 + RANDOM % (HEIGHT - HORIZON_Y - 1)))
+            DEPTH=$(( (OY - HORIZON_Y) * 100 / (HEIGHT - HORIZON_Y) ))
+            road_width_at "$OY"
+
+            if (( RANDOM % 2 == 0 )); then
+              OX=$((2 + RANDOM % (ROAD_LEFT > 3 ? ROAD_LEFT - 2 : 1)))
+            else
+              START=$((ROAD_RIGHT + 2))
+              AVAILABLE=$((WIDTH - START - 2))
+              if (( AVAILABLE > 0 )); then
+                OX=$((START + RANDOM % AVAILABLE))
+              else
+                OX=$((WIDTH - 2))
+              fi
+            fi
+
+            if (( DEPTH < 30 )); then
+              case $((RANDOM % 3)) in
+                0) draw_object "$OY" "$OX" "${ROCK[0]}" ;;
+                1) draw_object "$OY" "$OX" "${FLOWER[0]}" ;;
+                2) draw_object "$OY" "$OX" "${BUSH[0]}" ;;
+              esac
+            else
+              case $((RANDOM % 3)) in
+                0) draw_grounded "$OY" "$OX" "${BUSH[@]}" ;;
+                1) draw_grounded "$OY" "$OX" "${ROCK[@]}" ;;
+                2) draw_grounded "$OY" "$OX" "${FLOWER[@]}" ;;
+              esac
+            fi
+          done
+
+          ############################
+          # ROAD-SIDE LAMPS (SMALL FAR, LARGER NEAR)
+          ############################
+          for ((i=0; i<3; i++)); do
+            LY=$((HORIZON_Y + 4 + i * 6))
+            if (( LY <= HEIGHT )); then
+              road_width_at "$LY"
+              LX=$((ROAD_LEFT - 4))
+              draw_object "$((LY - 3))" "$LX" "${LAMP[@]}"
+            fi
+          done
+
+          ############################
+          # FOREGROUND GRASS / GROUND DETAIL
+          ############################
+          for ((i=0; i<65; i++)); do
+            GY=$((HORIZON_Y + 2 + RANDOM % (HEIGHT - HORIZON_Y - 1)))
+            road_width_at "$GY"
+            if (( RANDOM % 2 == 0 )); then
+              GX=$((1 + RANDOM % (ROAD_LEFT > 2 ? ROAD_LEFT - 1 : 1)))
+            else
+              START=$((ROAD_RIGHT + 1))
+              AVAILABLE=$((WIDTH - START))
+              if (( AVAILABLE > 0 )); then
+                GX=$((START + RANDOM % AVAILABLE))
+              else
+                GX=$WIDTH
+              fi
+            fi
+            SCREEN[$GY,$GX]="$GROUND_CHAR"
+          done
+
+          ############################
+          # OUTPUT
+          ############################
+          echo
+          echo "TEXT WORLD | SEASON: $SEASON | SEED: $SEED"
+          echo "PERSPECTIVE: far -> near | SIZE: ${WIDTH}x${HEIGHT}"
+          echo
+
+          for ((y=1; y<=HEIGHT; y++)); do
+            LINE=""
+            for ((x=1; x<=WIDTH; x++)); do
+              LINE+="${SCREEN[$y,$x]}"
+            done
+            printf '%s\n' "$LINE"
+          done
