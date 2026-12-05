@@ -1,160 +1,95 @@
-          TREE_NEAR=(
-            "    ^    "
-            "   /|\\   "
-            "  /|||\\  "
-            " /|||||\\ "
-            "    |    "
-            "    |    "
+name: Text World Engine — Seasons
+
+on:
+  schedule:
+    - cron: "0 7 * * *" # every day
+  workflow_dispatch:
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Render text world
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C.UTF-8
+
+          ############################
+          # SCREEN SETTINGS
+          ############################
+          WIDTH=80
+          HEIGHT=30
+
+          ############################
+          # SEED (repeatable daily world)
+          ############################
+          SEED=$(date +%Y%m%d)
+          # Bash RANDOM is deterministic after being seeded.
+          RANDOM=$((10#$SEED % 32768))
+
+          ############################
+          # SEASON DETECTION
+          ############################
+          MONTH=$(date +%m)
+
+          case "$MONTH" in
+            12|01|02) SEASON="winter" ;;
+            03|04|05) SEASON="spring" ;;
+            06|07|08) SEASON="summer" ;;
+            09|10|11) SEASON="autumn" ;;
+          esac
+
+          ############################
+          # SEASONAL PARAMETERS
+          ############################
+          case "$SEASON" in
+            winter)
+              SKY_PARTICLES=("❄" "✼" "❅")
+              SKY_SMALL=("·" "ˑ" "ː")
+              TREE_DENSITY=2
+              LEAF_CHAR="*"
+              GROUND_CHAR="."
+              ;;
+            spring)
+              SKY_PARTICLES=("✿" "❀")
+              SKY_SMALL=("·" "ˑ" "ː")
+              TREE_DENSITY=3
+              LEAF_CHAR="*"
+              GROUND_CHAR="."
+              ;;
+            summer)
+              SKY_PARTICLES=("⋆" "✧")
+              SKY_SMALL=("·" "ˑ")
+              TREE_DENSITY=4
+              LEAF_CHAR="#"
+              GROUND_CHAR="'"
+              ;;
+            autumn)
+              SKY_PARTICLES=("✻" "❁")
+              SKY_SMALL=("·" "ˑ" "ː")
+              TREE_DENSITY=3
+              LEAF_CHAR="%"
+              GROUND_CHAR="."
+              ;;
+          esac
+
+          ############################
+          # TREE SPRITES (FAR -> NEAR)
+          # The bottom row is the tree's ground anchor.
+          ############################
+          TREE_FAR=(" ^ " " | ")
+
+          TREE_SMALL=(
+            "  ^  "
+            " /|\\ "
+            "  |  "
           )
 
-          TREE_LARGE=(
-            "      ^      "
-            "     /|\\     "
-            "    /|||\\    "
-            "   /|||||\\   "
-            "  /|||||||\\  "
-            " /|||||||||\\ "
-            "      ||      "
-            "      ||      "
+          TREE_MID=(
+            "   ^   "
+            "  /|\\  "
+            " /|||\\ "
+            "   |   "
           )
-
-          ############################
-          # BUILDING SPRITES (FAR -> NEAR)
-          ############################
-          HOUSE_FAR=(
-            " /\\ "
-            " |#| "
-          )
-
-          HOUSE_SMALL=(
-            "  /\\  "
-            " /__\\ "
-            " |[]| "
-            " |__| "
-          )
-
-          HOUSE_NEAR=(
-            "    /\\    "
-            "   /  \\   "
-            "  /____\\  "
-            "  | [] |  "
-            "  |    |  "
-            "  |____|  "
-          )
-
-          BARN_NEAR=(
-            "    ______    "
-            "   /      \\   "
-            "  /________\\  "
-            "  |  ____  |  "
-            "  | |    | |  "
-            "  |_|____|_|  "
-          )
-
-          ############################
-          # SMALL OBJECT SPRITES
-          ############################
-          BUSH=(" .***. " "/*****\\" "  ***  ")
-          ROCK=("  __ " " /##\\" "/####\\")
-          FLOWER=(" * " " | " "-+-")
-          LAMP=("  _ " " ( )" "  | " "  | " " _|_")
-          FENCE=("+---+---+" "|   |   |" "+---+---+")
-          CLOUD=("  .--.   " ".(    ). " "(______) ")
-
-          ############################
-          # SCREEN BUFFER
-          ############################
-          declare -A SCREEN
-          for ((y=1; y<=HEIGHT; y++)); do
-            for ((x=1; x<=WIDTH; x++)); do
-              SCREEN[$y,$x]=" "
-            done
-          done
-
-          ############################
-          # RANDOM HELPER
-          ############################
-          pick_from() {
-            local -n choices=$1
-            REPLY=${choices[$((RANDOM % ${#choices[@]}))]}
-          }
-
-          ############################
-          # DRAW SPRITE AT TOP-LEFT
-          # Spaces are transparent; later objects can overlap earlier ones.
-          ############################
-          draw_object() {
-            local sy=$1
-            local sx=$2
-            shift 2
-            local sprite=("$@")
-            local yy xx py px row char
-
-            for ((yy=0; yy<${#sprite[@]}; yy++)); do
-              row="${sprite[$yy]}"
-              for ((xx=0; xx<${#row}; xx++)); do
-                char="${row:$xx:1}"
-                if [[ "$char" != " " ]]; then
-                  py=$((sy + yy))
-                  px=$((sx + xx))
-                  if (( py >= 1 && py <= HEIGHT && px >= 1 && px <= WIDTH )); then
-                    SCREEN[$py,$px]="$char"
-                  fi
-                fi
-              done
-            done
-          }
-
-          ############################
-          # DRAW SPRITE WITH ITS BASE ON GROUND ROW
-          ############################
-          draw_grounded() {
-            local ground_y=$1
-            local x=$2
-            shift 2
-            local sprite=("$@")
-            local top_y=$((ground_y - ${#sprite[@]} + 1))
-            draw_object "$top_y" "$x" "${sprite[@]}"
-          }
-
-          ############################
-          # HORIZON AND ROAD SETTINGS
-          ############################
-          HORIZON_Y=$((HEIGHT / 3))
-          ROAD_TOP=6
-          ROAD_BOTTOM=40
-
-          road_width_at() {
-            local row=$1
-            local depth=0
-            if (( row > HORIZON_Y )); then
-              depth=$(( (row - HORIZON_Y) * 100 / (HEIGHT - HORIZON_Y) ))
-            fi
-            ROAD_WIDTH=$(( ROAD_TOP + (ROAD_BOTTOM - ROAD_TOP) * depth / 100 ))
-            ROAD_LEFT=$(( (WIDTH - ROAD_WIDTH) / 2 ))
-            ROAD_RIGHT=$(( ROAD_LEFT + ROAD_WIDTH ))
-            ROAD_CENTER=$(( (ROAD_LEFT + ROAD_RIGHT) / 2 ))
-          }
-
-          ############################
-          # BACKGROUND, SKY AND ROAD
-          ############################
-          for ((y=1; y<=HEIGHT; y++)); do
-            road_width_at "$y"
-
-            for ((x=1; x<=WIDTH; x++)); do
-              CHAR=" "
-
-              if (( y == HORIZON_Y )); then
-                CHAR="─"
-              elif (( y > HORIZON_Y && x >= ROAD_LEFT && x <= ROAD_RIGHT )); then
-                if (( x == ROAD_CENTER && y % 2 == 0 )); then
-                  CHAR="│"
-                else
-                  CHAR="░"
-                fi
-              elif (( y < HORIZON_Y )); then
-                # Sparse seasonal sky particles; most sky cells remain empty.
-                R=$((RANDOM % 100))
-                if (( R < 3 )); then
-                  pick_from SKY_PARTICLES
